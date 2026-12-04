@@ -1,0 +1,33 @@
+@startuml 04-components-worker
+!include <C4/C4_Component>
+
+LAYOUT_WITH_LEGEND()
+title Диаграмма компонентов: Notification Worker
+
+ContainerQueue(queue, "Event Bus and Cache", "Queue, Redis 7 (BullMQ)", "События между сервисами, очереди повторов и DLQ")
+ContainerDb(db, "Main Database", "Database, PostgreSQL 16", "Основное хранилище")
+System_Ext(notif, "Провайдер уведомлений", "SMS, email и push")
+
+Container_Boundary(workerC, "Notification Worker") {
+    Component(consumer, "EventConsumer", "BullMQ Processor", "Читает TicketCreated, TicketAssigned, TicketStatusChanged, TicketEscalated. FR-10, FR-15")
+    Component(notifSvc, "NotificationService", "TypeScript (Application Service)", "Определяет получателя и канал по событию и предпочтениям клиента. FR-10")
+    Component(templates, "TemplateRenderer", "TypeScript (Domain Service)", "Формирует тексты сообщений на русском языке. FR-10")
+    Component(recipientRepo, "RecipientRepository", "TypeORM Repository", "Читает контакты и предпочтения получателей")
+    Component(logRepo, "DeliveryLogRepository", "TypeORM Repository", "Пишет журнал отправок и ошибок")
+    Component(providerClient, "ProviderClient", "HTTP client + circuit breaker (opossum)", "Вызывает API провайдера, отсекает его при сбоях. FR-10")
+    Component(retry, "RetryAndDlqHandler", "BullMQ backoff + DLQ", "Планирует повторы с нарастающей задержкой, переносит безнадёжные сообщения в DLQ")
+}
+
+Rel(queue, consumer, "Доставляет события", "Redis (BullMQ)")
+Rel(consumer, notifSvc, "Передаёт событие", "in-process call")
+Rel(notifSvc, recipientRepo, "Загружает получателя", "in-process call")
+Rel(notifSvc, templates, "Формирует текст", "in-process call")
+Rel(notifSvc, providerClient, "Отправляет сообщение", "in-process call")
+Rel(notifSvc, logRepo, "Фиксирует результат", "in-process call")
+Rel(notifSvc, retry, "Передаёт неудачную отправку", "in-process call")
+
+Rel(recipientRepo, db, "Читает", "SQL/TCP")
+Rel(logRepo, db, "Пишет", "SQL/TCP")
+Rel(providerClient, notif, "Отправляет SMS, email, push", "HTTPS/REST")
+Rel(retry, queue, "Ставит повтор или переносит в DLQ", "Redis (BullMQ)")
+@enduml

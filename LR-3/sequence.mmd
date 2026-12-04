@@ -1,0 +1,74 @@
+sequenceDiagram
+    autonumber
+    actor K as ИТ-консультант
+    participant PWA as Consultant PWA
+    participant GW as API Gateway
+    participant WC as WorkLogController
+    participant WS as WorkLogService
+    participant SM as TicketStateMachine
+    participant TR as TicketRepository
+    participant CR as CustomerRecordRepository
+    participant EP as EventPublisher
+    participant DB as Main Database
+    participant Q as Event Bus and Cache
+
+    K->>PWA: «Завершить заявку», вводит описание работ
+    PWA->>GW: POST /api/tickets/{ticketId}/status, body {targetStatus: DONE, workSummary}
+    GW->>WC: changeStatus({params: {ticketId}, body, actorId})
+    Note over GW,WC: actorId берётся из проверенного токена (Identity Service)
+
+    alt тело запроса некорректно
+        WC-->>GW: 400 BAD_REQUEST
+    else тело запроса корректно
+        WC->>WS: changeStatus({ticketId, consultantId, targetStatus, workSummary})
+        Note over WS,CR: транзакция UnitOfWork.run: BEGIN IMMEDIATE, при любой ошибке ROLLBACK
+        WS->>TR: findById(ticketId)
+        TR->>DB: SELECT ... FROM tickets WHERE ticket_id = :ticketId
+        DB-->>TR: строка заявки или пусто
+        TR-->>WS: Ticket или null
+
+        alt заявка не найдена
+            WS-->>WC: throw TicketNotFoundError(ticketId)
+            WC-->>GW: 404 TICKET_NOT_FOUND
+        else заявка найдена
+            WS->>WS: ticket.assertAssignedTo(consultantId)
+            alt заявка назначена другому консультанту
+                WS-->>WC: throw NotAssignedError(ticketId, consultantId)
+                WC-->>GW: 403 NOT_ASSIGNED
+            else заявка назначена этому консультанту
+                WS->>SM: assertTransition(ticket.status, targetStatus)
+                alt недопустимый переход, например ACCEPTED в DONE
+                    SM-->>WS: throw InvalidTransitionError(from, to)
+                    WS-->>WC: ошибка предметной области
+                    WC-->>GW: 409 INVALID_TRANSITION
+                else переход допустим
+                    SM-->>WS: ok
+                    WS->>WS: WorkSummary.of(workSummary, required = targetStatus равен DONE)
+                    alt при завершении нет описания работ
+                        WS-->>WC: throw WorkSummaryInvalidError(message)
+                        WC-->>GW: 422 WORK_SUMMARY_INVALID
+                    else описание корректно
+                        WS->>WS: ticket.moveTo(targetStatus, now)
+                        WS->>TR: save(ticket)
+                        TR->>DB: UPDATE tickets SET status, updated_at, closed_at WHERE ticket_id = :ticketId
+                        DB-->>TR: обновлена 1 строка
+                        TR-->>WS: готово
+                        WS->>CR: addWorkEntry({ticketId, consultantId, summary, createdAt})
+                        CR->>DB: INSERT INTO work_entries (work_entry_id, ticket_id, consultant_id, summary, created_at)
+                        DB-->>CR: добавлена 1 строка
+                        CR-->>WS: готово
+                        Note over WS,CR: COMMIT
+                        WS->>EP: publish(TicketStatusChanged: ticketId, from, to, changedBy, occurredAt)
+                        EP->>Q: добавить событие в очередь
+                        Q-->>EP: подтверждение
+                        EP-->>WS: готово
+                        WS-->>WC: {ticketId, status, updatedAt}
+                        WC-->>GW: 200 OK
+                    end
+                end
+            end
+        end
+    end
+
+    GW-->>PWA: HTTP-ответ (200, 400, 403, 404, 409 или 422)
+    PWA-->>K: «Заявка выполнена» либо сообщение об ошибке

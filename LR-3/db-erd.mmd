@@ -1,0 +1,65 @@
+erDiagram
+    stores ||--o{ consultants : "работает в"
+    stores ||--o{ tickets : "принимает"
+    customers ||--o{ tickets : "создаёт"
+    skills ||--o{ tickets : "требуется для"
+    consultants |o--o{ tickets : "выполняет"
+    consultants ||--o{ consultant_skills : "владеет"
+    skills ||--o{ consultant_skills : "входит в"
+    tickets ||--o{ work_entries : "содержит"
+    consultants ||--o{ work_entries : "записывает"
+
+    stores {
+        uuid store_id PK
+        varchar(200) name "NOT NULL"
+        varchar(100) city "NOT NULL"
+        varchar(300) address "NOT NULL"
+        decimal latitude "NOT NULL"
+        decimal longitude "NOT NULL"
+    }
+    skills {
+        smallint skill_id PK
+        varchar(50) code UK "NOT NULL"
+        varchar(100) name "NOT NULL"
+    }
+    customers {
+        uuid customer_id PK
+        varchar(20) phone UK "NOT NULL"
+        varchar(255) email "NULL"
+        varchar(200) full_name "NULL"
+        timestamptz created_at "NOT NULL"
+    }
+    consultants {
+        uuid consultant_id PK
+        uuid store_id FK "NOT NULL"
+        varchar(200) full_name "NOT NULL"
+        varchar(20) phone UK "NOT NULL"
+        varchar(20) availability "NOT NULL, AVAILABLE, BUSY или OFF_SHIFT"
+        timestamptz created_at "NOT NULL"
+    }
+    consultant_skills {
+        uuid consultant_id PK, FK
+        smallint skill_id PK, FK
+    }
+    tickets {
+        uuid ticket_id PK
+        uuid customer_id FK "NOT NULL"
+        uuid store_id FK "NOT NULL"
+        smallint required_skill_id FK "NOT NULL"
+        uuid consultant_id FK "NULL, 0..1 консультант"
+        varchar(100) device_type "NOT NULL"
+        text description "NOT NULL"
+        varchar(20) status "NOT NULL, одно из 6 значений"
+        timestamptz created_at "NOT NULL"
+        timestamptz updated_at "NOT NULL"
+        timestamptz closed_at "NULL"
+        smallint rating "NULL, от 1 до 5"
+        text rating_comment "NULL"
+    }
+    work_entries {
+        uuid work_entry_id PK
+        uuid ticket_id FK "NOT NULL"
+        uuid consultant_id FK "NOT NULL"
+        text summary "NOT NULL"
+        timestamptz created_at "NOT NULL"
+    }

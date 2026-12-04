@@ -1,0 +1,54 @@
+@startuml 03-components-ticket
+!include <C4/C4_Component>
+
+LAYOUT_WITH_LEGEND()
+title Диаграмма компонентов: Ticket Service
+
+Container(gw, "API Gateway", "Gateway, NGINX 1.26", "Передаёт запросы клиентов, сотрудников и консультантов")
+ContainerQueue(queue, "Event Bus and Cache", "Queue, Redis 7 (BullMQ)", "События между сервисами")
+ContainerDb(db, "Main Database", "Database, PostgreSQL 16", "Основное хранилище")
+
+Container_Boundary(ticketSvc, "Ticket Service") {
+    Component(ticketCtrl, "TicketController", "NestJS Controller", "REST: создание заявки (онлайн, по звонку, в магазине) и просмотр статуса. FR-01, FR-02, FR-03, FR-11")
+    Component(workCtrl, "WorkLogController", "NestJS Controller", "REST: смена статуса заявки консультантом, комментарии, выполненные работы, история клиента. FR-07, FR-08")
+    Component(feedbackCtrl, "FeedbackController", "NestJS Controller", "REST: оценка консультанта после закрытия заявки. FR-09")
+
+    Component(ticketSvcApp, "TicketService", "NestJS Provider (Application Service)", "Сценарии создания и просмотра заявок, подтверждение контакта гостя. FR-01, FR-02, FR-03, FR-11")
+    Component(workSvc, "WorkLogService", "NestJS Provider (Application Service)", "Сценарии ведения заявки и записи работ в карточку клиента. FR-07, FR-08")
+    Component(feedbackSvc, "FeedbackService", "NestJS Provider (Application Service)", "Сценарий оценки консультанта. FR-09")
+
+    Component(stateMachine, "TicketStateMachine", "TypeScript (Domain Model)", "Допустимые статусы заявки и переходы между ними")
+
+    Component(ticketRepo, "TicketRepository", "TypeORM Repository", "Хранение заявок, статусов и оценок")
+    Component(customerRepo, "CustomerRecordRepository", "TypeORM Repository", "Хранение карточек клиентов и истории работ. FR-08")
+
+    Component(publisher, "EventPublisher", "BullMQ Producer", "Публикация событий TicketCreated и TicketStatusChanged")
+    Component(assignHandler, "AssignmentEventHandler", "BullMQ Processor", "Приём TicketAssigned и TicketAccepted, обновление статуса заявки")
+}
+
+Rel(gw, ticketCtrl, "Вызывает", "REST/HTTP")
+Rel(gw, workCtrl, "Вызывает", "REST/HTTP")
+Rel(gw, feedbackCtrl, "Вызывает", "REST/HTTP")
+
+Rel(ticketCtrl, ticketSvcApp, "Использует", "in-process call")
+Rel(workCtrl, workSvc, "Использует", "in-process call")
+Rel(feedbackCtrl, feedbackSvc, "Использует", "in-process call")
+
+Rel(ticketSvcApp, stateMachine, "Проверяет переходы", "in-process call")
+Rel(workSvc, stateMachine, "Проверяет переходы", "in-process call")
+
+Rel(ticketSvcApp, ticketRepo, "Сохраняет и читает заявки", "in-process call")
+Rel(ticketSvcApp, customerRepo, "Находит или создаёт карточку клиента", "in-process call")
+Rel(workSvc, ticketRepo, "Обновляет статус заявки", "in-process call")
+Rel(workSvc, customerRepo, "Пишет выполненные работы", "in-process call")
+Rel(feedbackSvc, ticketRepo, "Сохраняет оценку", "in-process call")
+
+Rel(ticketSvcApp, publisher, "Публикует TicketCreated", "in-process call")
+Rel(workSvc, publisher, "Публикует TicketStatusChanged", "in-process call")
+Rel(assignHandler, ticketSvcApp, "Меняет статус заявки", "in-process call")
+
+Rel(ticketRepo, db, "Читает и пишет", "SQL/TCP")
+Rel(customerRepo, db, "Читает и пишет", "SQL/TCP")
+Rel(publisher, queue, "Публикует события", "Redis (BullMQ)")
+Rel(queue, assignHandler, "Доставляет TicketAssigned и TicketAccepted", "Redis (BullMQ)")
+@enduml

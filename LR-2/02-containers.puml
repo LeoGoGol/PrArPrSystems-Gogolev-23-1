@@ -1,0 +1,43 @@
+@startuml 02-containers
+!include <C4/C4_Container>
+
+LAYOUT_WITH_LEGEND()
+title Диаграмма контейнеров: Система сообщений о неполадках (service-based)
+
+System_Ext(notif, "Провайдер уведомлений", "SMS, email и push")
+System_Ext(maps, "Картографический сервис", "Геокодирование и расстояния")
+
+System_Boundary(sys, "Система сообщений о неполадках") {
+    Container(spa, "Web SPA", "SPA, React 18 + Vite", "Веб-интерфейс для клиентов, сотрудников магазина, операторов, руководителей и администратора (интерфейс зависит от роли)")
+    Container(pwa, "Consultant PWA", "Mobile PWA, React 18 + Workbox", "Мобильный интерфейс консультанта: заявки, статус доступности, выполненные работы")
+    Container(gw, "API Gateway", "Gateway, NGINX 1.26", "Терминирует TLS, ограничивает частоту запросов, маршрутизирует вызовы к сервисам")
+    Container(idp, "Identity Service", "API, Keycloak 25", "Аутентификация, учётные записи и роли")
+    Container(ticket, "Ticket Service", "API, Node.js 20 / NestJS", "Заявки, жизненный цикл, карточки клиентов, выполненные работы, оценки")
+    Container(routing, "Routing Service", "API, Node.js 20 / NestJS", "Автоназначение и переназначение заявок, доступность консультантов, справочники и правила, эскалация")
+    Container(report, "Reporting Service", "API, Node.js 20 / NestJS", "Отчёты и KPI по данным реплики БД")
+    Container(worker, "Notification Worker", "Worker, Node.js 20 + BullMQ", "Асинхронная отправка уведомлений, повторы при сбоях")
+    ContainerQueue(queue, "Event Bus and Cache", "Queue, Redis 7 (BullMQ)", "События между сервисами, очереди уведомлений, кэш статусов консультантов")
+    ContainerDb(db, "Main Database", "Database, PostgreSQL 16", "Основное хранилище (отдельная схема на сервис) и read replica для отчётов")
+}
+
+Rel(spa, gw, "Вызывает API", "JSON/HTTPS")
+Rel(pwa, gw, "Вызывает API", "JSON/HTTPS")
+Rel(gw, idp, "Проверяет токены и проксирует вход", "OIDC/HTTPS")
+Rel(gw, ticket, "Передаёт запросы по заявкам", "REST/HTTP")
+Rel(gw, routing, "Передаёт запросы по назначениям и справочникам", "REST/HTTP")
+Rel(gw, report, "Передаёт запросы на отчёты", "REST/HTTP")
+
+Rel(ticket, queue, "Публикует TicketCreated и TicketStatusChanged", "Redis (BullMQ)")
+Rel(queue, ticket, "Доставляет TicketAssigned и TicketAccepted", "Redis (BullMQ)")
+Rel(routing, queue, "Читает TicketCreated, публикует TicketAssigned, TicketAccepted, TicketEscalated", "Redis (BullMQ)")
+Rel(worker, queue, "Читает события для уведомлений", "Redis (BullMQ)")
+
+Rel(ticket, db, "Читает и пишет заявки и карточки клиентов", "SQL/TCP")
+Rel(routing, db, "Читает и пишет назначения, навыки и правила", "SQL/TCP")
+Rel(report, db, "Читает данные для отчётов (read replica)", "SQL/TCP")
+Rel(idp, db, "Хранит учётные записи и роли", "JDBC/TCP")
+Rel(worker, db, "Читает контакты клиентов, пишет журнал отправок", "SQL/TCP")
+
+Rel(routing, maps, "Запрашивает координаты и расстояния", "HTTPS/REST")
+Rel(worker, notif, "Отправляет SMS, email и push", "HTTPS/REST")
+@enduml
