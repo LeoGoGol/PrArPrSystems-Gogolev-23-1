@@ -152,3 +152,4 @@ Notification Worker выбран как контейнер с другим ст�
 | DeliveryLogRepository | Repository | TypeORM Repository | - |
 | ProviderClient | Integration | HTTP client + circuit breaker (opossum) | FR-10 |
 | RetryAndDlqHandler | Events / Retry | BullMQ backoff + DLQ | - (надёжность по NFR-01) |
+1. 
